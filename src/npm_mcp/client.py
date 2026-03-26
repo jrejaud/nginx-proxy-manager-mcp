@@ -263,6 +263,79 @@ class NpmClient:
         data = response.json()
         return [AccessList(**item) for item in data]
 
+    async def get_access_list(self, access_list_id: int) -> AccessList:
+        """Get a specific access list by ID."""
+        response = await self._request("GET", f"/nginx/access-lists/{access_list_id}")
+        return AccessList(**response.json())
+
+    async def create_access_list(
+        self,
+        name: str,
+        items: list[dict] | None = None,
+        clients: list[dict] | None = None,
+        satisfy_any: bool = False,
+        pass_auth: bool = False,
+    ) -> AccessList:
+        """Create a new access list.
+
+        Args:
+            name: Name for the access list
+            items: List of auth items [{"username": "...", "password": "..."}]
+            clients: List of client rules [{"address": "...", "directive": "allow|deny"}]
+            satisfy_any: If true, any condition grants access; if false, all required
+            pass_auth: Forward authentication headers upstream
+
+        Returns:
+            Created AccessList object
+        """
+        payload = {
+            "name": name,
+            "satisfy_any": satisfy_any,
+            "pass_auth": pass_auth,
+            "items": items or [],
+            "clients": clients or [],
+        }
+        response = await self._request("POST", "/nginx/access-lists", json=payload)
+        return AccessList(**response.json())
+
+    async def update_access_list(
+        self,
+        access_list_id: int,
+        **kwargs,
+    ) -> AccessList:
+        """Update an existing access list.
+
+        Args:
+            access_list_id: The access list ID to update
+            **kwargs: Fields to update (name, items, clients, satisfy_any, pass_auth)
+
+        Returns:
+            Updated AccessList object
+        """
+        # Get existing to merge
+        existing = await self.get_access_list(access_list_id)
+        payload = {
+            "name": existing.name,
+            "satisfy_any": existing.satisfy_any,
+            "pass_auth": existing.pass_auth,
+            "items": [item.model_dump() for item in existing.items],
+            "clients": [client.model_dump() for client in existing.clients],
+        }
+        payload.update({k: v for k, v in kwargs.items() if v is not None})
+
+        response = await self._request(
+            "PUT", f"/nginx/access-lists/{access_list_id}", json=payload
+        )
+        return AccessList(**response.json())
+
+    async def delete_access_list(self, access_list_id: int) -> None:
+        """Delete an access list.
+
+        Args:
+            access_list_id: The access list ID to delete
+        """
+        await self._request("DELETE", f"/nginx/access-lists/{access_list_id}")
+
     async def create_proxy_host(
         self,
         domain_names: list[str],
@@ -373,7 +446,7 @@ class NpmClient:
 
         Args:
             domain_names: List of domain names for the certificate
-            email: Email address for Let's Encrypt notifications
+            email: Email address for Let's Encrypt notifications (stored in NPM user settings, not sent in v2.14+)
             provider: Certificate provider (default: "letsencrypt")
             dns_challenge: Use DNS challenge instead of HTTP (default: False)
 
@@ -383,8 +456,6 @@ class NpmClient:
         payload = {
             "domain_names": domain_names,
             "meta": {
-                "letsencrypt_email": email,
-                "letsencrypt_agree": True,
                 "dns_challenge": dns_challenge,
             },
             "provider": provider,

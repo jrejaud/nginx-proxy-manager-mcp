@@ -34,6 +34,20 @@ class Owner(BaseModel):
     roles: list[str] = Field(default_factory=list)
 
 
+class AccessListItem(BaseModel):
+    """Authentication item (username/password) in an access list."""
+
+    username: str
+    password: str
+
+
+class AccessListClient(BaseModel):
+    """Client IP rule in an access list."""
+
+    address: str
+    directive: str = "allow"  # "allow" or "deny"
+
+
 class AccessList(BaseModel):
     """Access list for authentication/IP restrictions."""
 
@@ -44,6 +58,8 @@ class AccessList(BaseModel):
     name: str
     satisfy_any: bool = False
     pass_auth: bool = False
+    items: list[AccessListItem] = Field(default_factory=list)
+    clients: list[AccessListClient] = Field(default_factory=list)
 
 
 class Certificate(BaseModel):

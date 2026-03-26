@@ -48,8 +48,9 @@ def main() -> None:
         logger.info("Starting MCP server in stdio mode")
         mcp.run(transport="stdio")
     else:
-        logger.info(f"Starting MCP server in HTTP mode on {settings.mcp_host}:{settings.mcp_port}")
-        # Use FastMCP's native streamable-http transport (host/port configured in server.py)
+        logger.info(f"Starting MCP server in HTTP mode on {args.host}:{args.port}")
+        mcp.settings.host = args.host
+        mcp.settings.port = args.port
         mcp.run(transport="streamable-http")
 
 

@@ -278,9 +278,186 @@ async def list_access_lists() -> str:
 
         result = []
         for al in access_lists:
-            result.append(f"[{al.id}] {al.name}")
+            parts = [f"[{al.id}] {al.name}"]
+            if al.items:
+                users = ", ".join(item.username for item in al.items)
+                parts.append(f"   Auth users: {users}")
+            if al.clients:
+                rules = ", ".join(
+                    f"{c.directive} {c.address}" for c in al.clients
+                )
+                parts.append(f"   Client rules: {rules}")
+            if al.satisfy_any:
+                parts.append("   Mode: satisfy any")
+            result.append("\n".join(parts))
 
-        return f"Found {len(access_lists)} access list(s):\n\n" + "\n".join(result)
+        return f"Found {len(access_lists)} access list(s):\n\n" + "\n\n".join(result)
+
+    except Exception as e:
+        return _format_error(e)
+
+
+@mcp.tool()
+async def create_access_list(
+    name: str,
+    usernames: list[str] | None = None,
+    passwords: list[str] | None = None,
+    client_addresses: list[str] | None = None,
+    client_directives: list[str] | None = None,
+    satisfy_any: bool = False,
+    pass_auth: bool = False,
+) -> str:
+    """Create a new access list for basic auth and/or IP restrictions.
+
+    Args:
+        name: Name for the access list (e.g., "Preview Auth")
+        usernames: List of usernames for basic auth
+        passwords: List of passwords (must match usernames list length)
+        client_addresses: List of IP addresses/CIDRs for IP-based rules
+        client_directives: List of "allow" or "deny" (must match client_addresses length).
+                          Defaults to "allow" for all if not provided.
+        satisfy_any: If true, either auth OR IP match grants access. If false, both required.
+        pass_auth: Forward authentication headers to the upstream server.
+
+    Returns:
+        Details of the created access list including its ID.
+
+    Example:
+        create_access_list(
+            name="Preview Auth",
+            usernames=["admin"],
+            passwords=["secret123"],
+        )
+    """
+    try:
+        items = []
+        if usernames and passwords:
+            if len(usernames) != len(passwords):
+                return "Error: usernames and passwords lists must be the same length."
+            items = [
+                {"username": u, "password": p} for u, p in zip(usernames, passwords)
+            ]
+
+        clients = []
+        if client_addresses:
+            directives = client_directives or ["allow"] * len(client_addresses)
+            if len(client_addresses) != len(directives):
+                return "Error: client_addresses and client_directives lists must be the same length."
+            clients = [
+                {"address": addr, "directive": d}
+                for addr, d in zip(client_addresses, directives)
+            ]
+
+        client = get_client()
+        access_list = await client.create_access_list(
+            name=name,
+            items=items,
+            clients=clients,
+            satisfy_any=satisfy_any,
+            pass_auth=pass_auth,
+        )
+
+        result = (
+            f"Successfully created access list!\n\n"
+            f"ID: {access_list.id}\n"
+            f"Name: {access_list.name}\n"
+            f"Auth users: {len(items)}\n"
+            f"Client rules: {len(clients)}\n"
+            f"Satisfy any: {access_list.satisfy_any}\n"
+            f"Pass auth: {access_list.pass_auth}"
+        )
+        return result
+
+    except Exception as e:
+        return _format_error(e)
+
+
+@mcp.tool()
+async def update_access_list(
+    access_list_id: int,
+    name: str | None = None,
+    usernames: list[str] | None = None,
+    passwords: list[str] | None = None,
+    client_addresses: list[str] | None = None,
+    client_directives: list[str] | None = None,
+    satisfy_any: bool | None = None,
+    pass_auth: bool | None = None,
+) -> str:
+    """Update an existing access list.
+
+    Only provided fields will be updated; all others remain unchanged.
+    When updating usernames/passwords, provide the complete list (replaces existing).
+
+    Args:
+        access_list_id: The ID of the access list to update
+        name: New name for the access list
+        usernames: New list of usernames (replaces all existing auth users)
+        passwords: New list of passwords (must match usernames length)
+        client_addresses: New list of IP addresses/CIDRs (replaces all existing)
+        client_directives: New list of "allow"/"deny" directives
+        satisfy_any: If true, either auth OR IP match grants access
+        pass_auth: Forward authentication headers upstream
+
+    Returns:
+        Details of the updated access list.
+    """
+    try:
+        kwargs: dict = {}
+        if name is not None:
+            kwargs["name"] = name
+        if satisfy_any is not None:
+            kwargs["satisfy_any"] = satisfy_any
+        if pass_auth is not None:
+            kwargs["pass_auth"] = pass_auth
+
+        if usernames is not None and passwords is not None:
+            if len(usernames) != len(passwords):
+                return "Error: usernames and passwords lists must be the same length."
+            kwargs["items"] = [
+                {"username": u, "password": p} for u, p in zip(usernames, passwords)
+            ]
+
+        if client_addresses is not None:
+            directives = client_directives or ["allow"] * len(client_addresses)
+            if len(client_addresses) != len(directives):
+                return "Error: client_addresses and client_directives lists must be the same length."
+            kwargs["clients"] = [
+                {"address": addr, "directive": d}
+                for addr, d in zip(client_addresses, directives)
+            ]
+
+        client = get_client()
+        access_list = await client.update_access_list(access_list_id, **kwargs)
+
+        return (
+            f"Successfully updated access list!\n\n"
+            f"ID: {access_list.id}\n"
+            f"Name: {access_list.name}\n"
+            f"Satisfy any: {access_list.satisfy_any}\n"
+            f"Pass auth: {access_list.pass_auth}"
+        )
+
+    except Exception as e:
+        return _format_error(e)
+
+
+@mcp.tool()
+async def delete_access_list(access_list_id: int) -> str:
+    """Delete an access list from Nginx Proxy Manager.
+
+    Warning: Any proxy hosts using this access list will have their
+    access restrictions removed.
+
+    Args:
+        access_list_id: The ID of the access list to delete
+
+    Returns:
+        Confirmation of deletion.
+    """
+    try:
+        client = get_client()
+        await client.delete_access_list(access_list_id)
+        return f"Successfully deleted access list #{access_list_id}."
 
     except Exception as e:
         return _format_error(e)
